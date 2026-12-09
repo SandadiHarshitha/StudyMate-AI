@@ -4,6 +4,7 @@ from src.vector_store import (
     create_vector_store,
     search_similar_chunks
 )
+import re
 
 
 def build_rag_pipeline(chunks):
@@ -19,37 +20,53 @@ def build_rag_pipeline(chunks):
 
     return index
 
+def is_reference_chunk(text):
+    text = text.lower()
 
+    reference_terms = [
+        "references",
+        "bibliography",
+        "proceedings",
+        "intl. conf",
+        "international conference",
+        "prentice hall",
+        "addison-wesley",
+        "isbn",
+        "vol.",
+        "pp.",
+        "focused tutorial",
+        "immediate access",
+        "state-of-the-art, proven design techniques",
+        "high-powered design techniques",
+        "low-voltage, low-power vlsi subsystems",
+        "kiat-seng yeo",
+        "kaushik roy",
+        "ph.d."
+    ]
+
+    return any(term in text for term in reference_terms)
 def retrieve_relevant_chunks(
     question,
     chunks,
     index,
-    k=8,
-    min_similarity=0.25,
+    k=15,
+    min_similarity=0.35,
     neighbor_window=0,
-    max_results=8
+    max_results=5
 ):
     """
-    Retrieve relevant PDF chunks.
-
-    Features:
-    1. Similarity-based retrieval.
-    2. Relevance filtering.
-    3. Optional neighbouring chunk expansion.
-    4. Duplicate prevention.
-    5. Page and similarity tracking.
+    Retrieve relevant PDF chunks using cosine similarity.
+    Reject unrelated questions instead of forcing a match.
     """
 
     if not isinstance(question, str) or not question.strip():
         return []
 
-    if not chunks or index is None:
+    if not chunks or index is None or index.ntotal == 0:
         return []
 
-    # STEP 1: Create question embedding
-    query_embedding = model.encode(
-        [question]
-    )[0]
+    # STEP 1: Generate question embedding
+    query_embedding = model.encode([question])[0]
 
     # STEP 2: Search FAISS
     scores, indices = search_similar_chunks(
@@ -58,9 +75,8 @@ def retrieve_relevant_chunks(
         k
     )
 
-    # STEP 3: Collect valid direct matches
+    # STEP 3: Keep valid matches
     matched_chunks = []
-    seen_indices = set()
 
     for score, chunk_index in zip(scores, indices):
 
@@ -70,11 +86,6 @@ def retrieve_relevant_chunks(
         if chunk_index < 0 or chunk_index >= len(chunks):
             continue
 
-        if chunk_index in seen_indices:
-            continue
-
-        seen_indices.add(chunk_index)
-
         matched_chunks.append({
             "index": chunk_index,
             "score": score
@@ -83,96 +94,40 @@ def retrieve_relevant_chunks(
     if not matched_chunks:
         return []
 
-    # STEP 4: Filter by relevance
-    best_score = max(
-        item["score"] for item in matched_chunks
-    )
-
-    threshold = max(
-        min_similarity,
-        best_score * 0.70
-    )
-
+    # STEP 4: Filter irrelevant matches
     relevant_matches = [
-        item
-        for item in matched_chunks
-        if item["score"] >= threshold
+        item for item in matched_chunks
+        if item["score"] >= min_similarity
+    ]
+    # Remove bibliography and reference-list chunks
+    relevant_matches = [
+    item for item in relevant_matches
+    if not is_reference_chunk(
+        chunks[item["index"]]["text"]
+    )
     ]
 
-    # If filtering removes everything, retain the best match.
+    # Reject if no passage meets the minimum threshold
     if not relevant_matches:
-        relevant_matches = [matched_chunks[0]]
+        return []
 
-    # STEP 5: Select direct matches first
-    selected = {}
+    # STEP 5: Select the best matches
+    relevant_matches.sort(
+        key=lambda item: item["score"],
+        reverse=True
+    )
+
+    relevant_matches = relevant_matches[:max_results]
+
+    # STEP 6: Prepare results
+    results = []
 
     for item in relevant_matches:
 
-        chunk_index = item["index"]
+        chunk = chunks[item["index"]].copy()
 
-        selected[chunk_index] = {
-            "score": item["score"],
-            "retrieval_type": "direct_match"
-        }
-
-    # STEP 6: Optional neighbouring context
-    # Disabled by default to reduce irrelevant passages.
-    if neighbor_window > 0:
-
-        for item in relevant_matches:
-
-            chunk_index = item["index"]
-
-            start = max(
-                0,
-                chunk_index - neighbor_window
-            )
-
-            end = min(
-                len(chunks),
-                chunk_index + neighbor_window + 1
-            )
-
-            for neighbour_index in range(start, end):
-
-                if neighbour_index not in selected:
-
-                    selected[neighbour_index] = {
-                        "retrieval_type": "neighbour"
-                    }
-
-    # STEP 7: Limit results
-    direct_indices = [
-        item["index"] for item in relevant_matches
-    ]
-
-    selected_indices = sorted(
-        selected.keys(),
-        key=lambda idx: (
-            0 if idx in direct_indices else 1,
-            -selected[idx].get("score", -1)
-        )
-    )
-
-    selected_indices = selected_indices[:max_results]
-
-    # Restore document order for the final context.
-    selected_indices.sort()
-
-    # STEP 8: Prepare final results
-    results = []
-
-    for chunk_index in selected_indices:
-
-        chunk = chunks[chunk_index].copy()
-        metadata = selected[chunk_index]
-
-        chunk["retrieval_type"] = metadata[
-            "retrieval_type"
-        ]
-
-        if "score" in metadata:
-            chunk["similarity_score"] = metadata["score"]
+        chunk["retrieval_type"] = "direct_match"
+        chunk["similarity_score"] = item["score"]
 
         results.append(chunk)
 

@@ -219,7 +219,7 @@ def ask_ollama(prompt):
                 "options": {
                     "temperature": 0,
                     "num_ctx": 8192,
-                    "num_predict": 1200,
+                    "num_predict": 2500,
                     "repeat_penalty": 1.1
                 }
             },
