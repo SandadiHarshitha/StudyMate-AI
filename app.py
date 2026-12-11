@@ -19,7 +19,7 @@ from src.rag_pipeline import (
     build_rag_pipeline,
     retrieve_relevant_chunks
 )
-from src.llm import generate_answer
+from src.llm import generate_answer, generate_general_answer
 from src.summarizer import (
     get_chapters,
     summarize_chunks,
@@ -167,17 +167,101 @@ else:
 
 
 # ==========================================
+# ==========================================
 # GENERAL AI ASSISTANT
 # ==========================================
 
+
+
 if mode == "General AI Assistant":
 
-    st.header("Ask a General Question")
+    st.header("General AI Assistant")
 
-    st.info(
-        "General AI mode will be connected to the selected "
-        "AI engine in a later development step."
+    st.write(
+        "Ask anything and get explanations from your selected AI engine."
     )
+
+    if "general_chat_history" not in st.session_state:
+        st.session_state.general_chat_history = []
+
+    # Clear Chat
+    if st.button("🗑️ Clear Chat"):
+        st.session_state.general_chat_history = []
+        st.rerun()
+
+    # Display previous messages
+    for chat in st.session_state.general_chat_history:
+
+        with st.chat_message("user"):
+            st.write(chat["question"])
+
+        with st.chat_message("assistant"):
+            st.markdown(chat["answer"])
+            st.caption(f"AI engine: {chat['engine']}")
+
+    # Export conversation
+    if st.session_state.general_chat_history:
+
+        chat_text = ""
+
+        for i, chat in enumerate(
+            st.session_state.general_chat_history,
+            start=1
+        ):
+            chat_text += f"Question {i}:\n"
+            chat_text += chat["question"] + "\n\n"
+            chat_text += "StudyMate AI Answer:\n"
+            chat_text += chat["answer"] + "\n\n"
+            chat_text += f"AI Engine: {chat['engine']}\n"
+            chat_text += "\n" + "-" * 50 + "\n\n"
+
+        st.download_button(
+            label="📥 Download Chat History",
+            data=chat_text,
+            file_name="StudyMate_Chat_History.txt",
+            mime="text/plain"
+        )
+
+    # New question input
+    question = st.chat_input("Ask your question...")
+
+    if question:
+
+        try:
+            with st.chat_message("user"):
+                st.write(question)
+
+            with st.chat_message("assistant"):
+
+                with st.spinner("Thinking..."):
+
+                    answer, engine = generate_general_answer(
+                        question,
+                        ai_mode,
+                        st.session_state.general_chat_history
+                    )
+
+                st.markdown(answer)
+                st.caption(f"AI engine: {engine}")
+
+            st.session_state.general_chat_history.append({
+                "question": question,
+                "answer": answer,
+                "engine": engine
+            })
+
+            st.rerun()
+
+        except Exception as error:
+            st.error(f"AI error: {error}")
+
+
+
+
+
+
+# KEEP YOUR EXISTING PDF STUDY ASSISTANT ELSE SECTION BELOW
+
 
 
 # ==========================================
@@ -499,10 +583,10 @@ else:
                                 ):
 
                                     answer, engine = generate_answer(
-                                        question,
-                                        results,
-                                        ai_mode
-                                    )
+                                    question,
+                                    results,
+                                    ai_mode
+                                )
 
 
                                 rejected = answer.strip().startswith(

@@ -367,3 +367,50 @@ def generate_answer(question, context_chunks, mode="Offline"):
     )
 
     return answer, engine
+def generate_general_answer(
+    question,
+    mode="Offline",
+    chat_history=None
+):
+    if not question or not question.strip():
+        return "Please enter a question.", "None"
+
+    chat_history = chat_history or []
+
+    conversation = ""
+
+    for chat in chat_history[-6:]:
+        conversation += (
+            f"User: {chat['question']}\n"
+            f"Assistant: {chat['answer']}\n\n"
+        )
+
+    prompt = f"""
+You are StudyMate AI, a helpful AI assistant.
+
+Use the previous conversation to understand follow-up questions.
+Answer clearly in beginner-friendly language.
+Do not invent previous conversation details.
+
+PREVIOUS CONVERSATION:
+{conversation}
+
+CURRENT QUESTION:
+{question}
+
+ANSWER:
+"""
+
+    if mode == "Offline":
+        return ask_ollama(prompt), "Ollama (Offline)"
+
+    elif mode == "Online":
+        return ask_gemini(prompt), "Gemini (Online)"
+
+    elif mode == "Auto":
+        try:
+            return ask_gemini(prompt), "Gemini (Online)"
+        except Exception:
+            return ask_ollama(prompt), "Ollama (Offline fallback)"
+
+    return "Please select a valid AI mode.", "None"
